@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#07080B">
+  <title>Equipo · Aldero Marketing</title>
+  <link rel="icon" href="/assets/img/favicon-192.png">
+  <link rel="apple-touch-icon" href="/assets/img/favicon-192.png">
+  <link rel="stylesheet" href="/equipo/equipo.css?v=1">
+  <script src="/equipo/equipo.js?v=1" defer></script>
+</head>
+<body>
+  <div id="arranque" class="arranque" aria-hidden="true"><span class="marca">ALDERO</span></div>
+
+  <main id="login" class="login" hidden>
+    <form id="f-login" class="login__card" autocomplete="on">
+      <div class="marca marca--lg">ALDERO <small>MARKETING</small></div>
+      <h1>Panel del equipo</h1>
+      <p class="sub">Entra con tu nombre y el PIN que te ha dado Rubén.</p>
+      <label>Nombre
+        <input name="nombre" autocomplete="username" required maxlength="40" autocapitalize="words">
+      </label>
+      <label>PIN
+        <input name="pin" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]*" required maxlength="8">
+      </label>
+      <p class="error" id="login-error" role="alert" hidden></p>
+      <button class="btn btn--azul btn--xl" type="submit">Entrar</button>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <header class="top">
+      <div class="marca">ALDERO</div>
+      <div class="top__yo"><span id="yo-nombre"></span><button class="link" id="salir" type="button">Salir</button></div>
+    </header>
+
+    <section class="kpis" id="kpis" aria-label="Tus números"></section>
+
+    <nav class="tabs" id="tabs" aria-label="Secciones"></nav>
+
+    <main class="vista" id="vista"></main>
+  </div>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal__fondo" data-cerrar></div>
+    <div class="modal__caja" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+      <div class="modal__cab">
+        <h2 id="modal-titulo"></h2>
+        <button class="cerrar" type="button" data-cerrar aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-cuerpo"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

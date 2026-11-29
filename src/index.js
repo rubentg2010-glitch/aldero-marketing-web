@@ -2,6 +2,7 @@
 // formulario de contacto en POST /api/contacto, que se reenvía por email a
 // la dirección verificada en Cloudflare Email Routing (binding CONTACTO).
 import { EmailMessage } from "cloudflare:email";
+import { equipo } from "./equipo.js";
 
 const FROM = "web@aldero.es";
 const LIMITS = { nombre: 80, contacto: 120, servicio: 60, mensaje: 3000 };
@@ -9,6 +10,7 @@ const LIMITS = { nombre: 80, contacto: 120, servicio: 60, mensaje: 3000 };
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/equipo/")) return equipo(request, env, url);
     if (url.pathname === "/api/evento") return evento(request, env, ctx);
     if (url.pathname === "/api/estadisticas") return estadisticas(request, env, url);
     if (url.pathname === "/api/contacto") {
