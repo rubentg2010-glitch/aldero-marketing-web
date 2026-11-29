@@ -33,8 +33,10 @@ export async function equipo(request, env, url) {
     if (mm && m === "PATCH") return editar(request, env, yo, +mm[1]);
     if (mm && m === "DELETE") return borrar(env, yo, +mm[1]);
     if (path === "/resumen" && m === "GET") return resumen(env, yo);
+    if (path === "/latido" && m === "POST") return latido(env, yo);
 
     if (yo.rol !== "admin") return json({ error: "Solo para el administrador" }, 403);
+    if (path === "/actividad" && m === "GET") return actividad(env);
     if (path === "/usuarios" && m === "GET") return usuarios(env);
     if (path === "/usuarios" && m === "POST") return nuevoUsuario(request, env);
     const mu = path.match(/^\/usuarios\/(\d+)$/);
@@ -171,6 +173,43 @@ async function resumen(env, yo) {
   const filas = (r.results || []).map((x) => ({ ...x, comision_pendiente: red(x.base_pendiente * COMISION), comision_pagada: red(x.base_pagada * COMISION) }));
   const citasPend = yo.rol === "admin" ? (await env.DB.prepare("SELECT COUNT(*) n FROM eq_llamadas WHERE resultado = 'Cita agendada' AND COALESCE(estado_cita,'Pendiente') = 'Pendiente'").first()).n : null;
   return json({ filas, citasPendientes: citasPend, hoy });
+}
+
+// ---------- Tiempo con el panel abierto ----------
+// La página manda un latido cada minuto mientras está abierta y a la vista.
+// Cada latido suma un minuto al día de esa persona (como mucho uno por minuto).
+async function latido(env, yo) {
+  if (yo.rol === "admin") return json({ ok: true });
+  const ahora = Date.now();
+  const dia = hoyMadrid();
+  await env.DB.prepare(`INSERT INTO eq_actividad (usuario, dia, minutos, primera, ultima) VALUES (?, ?, 1, ?, ?)
+    ON CONFLICT (usuario, dia) DO UPDATE SET minutos = minutos + CASE WHEN ? - ultima >= 50000 THEN 1 ELSE 0 END,
+    ultima = CASE WHEN ? - ultima >= 50000 THEN ? ELSE ultima END`).bind(yo.id, dia, ahora, ahora, ahora, ahora, ahora).run();
+  return json({ ok: true });
+}
+
+async function actividad(env) {
+  const dias = [];
+  for (let i = 0; i < 7; i++) { const p = partesMadrid(new Date(Date.now() - i * 864e5)); dias.push(`${p.year}-${p.month}-${p.day}`); }
+  const act = (await env.DB.prepare("SELECT usuario, dia, minutos, primera, ultima FROM eq_actividad WHERE dia >= ?").bind(dias[6]).all()).results || [];
+  const lls = (await env.DB.prepare("SELECT usuario, creado, resultado FROM eq_llamadas WHERE creado >= ?").bind(Date.now() - 8 * 864e5).all()).results || [];
+  const us = (await env.DB.prepare("SELECT id, nombre FROM eq_usuarios WHERE rol <> 'admin' AND activo = 1 ORDER BY nombre").all()).results || [];
+  const hora = (ts) => { const p = partesMadrid(new Date(ts)); return `${p.hour}:${p.minute}`; };
+  const diaDe = (ts) => { const p = partesMadrid(new Date(ts)); return `${p.year}-${p.month}-${p.day}`; };
+  const personas = us.map((u) => ({
+    id: u.id, nombre: u.nombre,
+    dias: dias.map((d) => {
+      const a = act.find((x) => x.usuario === u.id && x.dia === d);
+      const mias = lls.filter((l) => l.usuario === u.id && diaDe(l.creado) === d);
+      return {
+        dia: d, minutos: a ? a.minutos : 0,
+        desde: a ? hora(a.primera) : null, hasta: a ? hora(a.ultima) : null,
+        llamadas: mias.length, citas: mias.filter((l) => l.resultado === "Cita agendada").length,
+        enLinea: !!(a && d === dias[0] && Date.now() - a.ultima < 3 * 60e3),
+      };
+    }),
+  }));
+  return json({ dias, personas });
 }
 
 // ---------- Equipo (admin) ----------

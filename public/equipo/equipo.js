@@ -79,6 +79,7 @@
 
   function mostrarLogin() {
     st.yo = null;
+    if (latidoT) { clearInterval(latidoT); latidoT = null; }
     $("#arranque").hidden = true; $("#app").hidden = true; $("#login").hidden = false;
     cerrarModal();
     setTimeout(function () { var i = $("#f-login").nombre; if (!i.value) i.focus(); else $("#f-login").pin.focus(); }, 50);
@@ -94,7 +95,17 @@
       var h = (location.hash || "").replace("#", "");
       ir(vistas()[h] ? h : (admin() ? "citas" : "hoy"));
       cargarResumen();
+      if (!admin()) latir();
     });
+  }
+
+  var latidoT = null;
+  function latir() {
+    if (latidoT) return;
+    var enviar = function () { if (st.yo && document.visibilityState === "visible") api("/latido", { method: "POST", body: {} }); };
+    enviar();
+    latidoT = setInterval(enviar, 60000);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") enviar(); });
   }
 
   function vistas() {
@@ -275,10 +286,33 @@
     if (!st.resumen) { cargando(); return; }
     var filas = st.resumen.filas;
     v.innerHTML = '<h2>Resumen del equipo</h2><p class="intro">Llamadas, citas y comisiones de cada persona. Las comisiones son del ' + Math.round(st.op.comision * 100) + " % sobre las ventas que marques con importe.</p>" +
-      '<div class="tabla-wrap"><table><thead><tr><th>Persona</th><th>Hoy</th><th>7 días</th><th>Total</th><th>Citas</th><th>Ventas</th><th>Por volver a llamar</th><th>Comisión pendiente</th><th>Pagada</th></tr></thead><tbody>' +
+      '<h2 style="font-size:22px;margin-top:6px">Hoy</h2><p class="intro">Tiempo que cada setter ha tenido el panel abierto, de qué hora a qué hora, y cuántas llamadas ha apuntado.</p><div id="act-hoy" class="lista lista--doble" style="margin-bottom:22px"><p class="intro">Cargando…</p></div>' +
+      '<h2 style="font-size:22px">Últimos 7 días</h2><div id="act-semana" style="margin-bottom:26px"></div>' +
+      '<h2 style="font-size:22px">Totales</h2><div class="tabla-wrap"><table><thead><tr><th>Persona</th><th>Hoy</th><th>7 días</th><th>Total</th><th>Citas</th><th>Ventas</th><th>Por volver a llamar</th><th>Comisión pendiente</th><th>Pagada</th></tr></thead><tbody>' +
       filas.map(function (f) {
         return "<tr><td><b>" + esc(f.nombre) + "</b>" + (f.rol === "admin" ? " (tú)" : "") + "</td><td>" + (f.hoy || 0) + "</td><td>" + (f.semana || 0) + "</td><td>" + (f.total || 0) + "</td><td>" + (f.citas || 0) + "</td><td>" + (f.ventas || 0) + "</td><td>" + (f.pendientes || 0) + "</td><td><b>" + (f.rol === "admin" ? "—" : euros(f.comision_pendiente)) + "</b></td><td>" + (f.rol === "admin" ? "—" : euros(f.comision_pagada)) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
+    cargarActividad();
+  }
+
+  function durac(min) { if (!min) return "0 min"; var h = Math.floor(min / 60), m = min % 60; return (h ? h + " h " : "") + (m || !h ? m + " min" : ""); }
+  function cargarActividad() {
+    api("/actividad").then(function (r) {
+      if (st.vista !== "resumen" || !r._ok) return;
+      var p = r.personas || [];
+      var hoyB = $("#act-hoy"), sem = $("#act-semana");
+      if (!p.length) { hoyB.innerHTML = '<div class="vacio"><b>Aún no hay setters activos</b>Dalos de alta en Equipo.</div>'; sem.innerHTML = ""; return; }
+      hoyB.innerHTML = p.map(function (x) {
+        var d = x.dias[0];
+        return '<article class="item"><div class="item__cab"><h3>' + esc(x.nombre) + "</h3>" + (d.enLinea ? '<span class="pill p-cita">Conectado ahora</span>' : d.minutos ? '<span class="pill p-nocontesta">Desconectado</span>' : '<span class="pill p-nointeresa">Hoy no ha entrado</span>') + "</div>" +
+          '<div class="meta"><span>Tiempo: <b>' + durac(d.minutos) + "</b></span>" + (d.desde ? "<span>De <b>" + d.desde + "</b> a <b>" + d.hasta + "</b></span>" : "") + "</div>" +
+          '<div class="meta"><span>Llamadas apuntadas: <b>' + d.llamadas + "</b></span><span>Citas: <b>" + d.citas + "</b></span></div></article>";
+      }).join("");
+      var cab = r.dias.map(function (d) { return "<th>" + (d === r.dias[0] ? "Hoy" : new Date(d + "T12:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric" })) + "</th>"; }).join("");
+      sem.innerHTML = '<div class="tabla-wrap"><table><thead><tr><th>Persona</th>' + cab + "</tr></thead><tbody>" + p.map(function (x) {
+        return "<tr><td><b>" + esc(x.nombre) + "</b></td>" + x.dias.map(function (d) { return "<td>" + (d.minutos ? "<b>" + durac(d.minutos) + "</b><br>" : "—<br>") + '<span style="color:var(--muted);font-size:12.5px">' + d.llamadas + " llam.</span></td>"; }).join("") + "</tr>";
+      }).join("") + "</tbody></table></div>" + '<p class="intro" style="font-size:13px;margin-top:8px">El tiempo cuenta los minutos con el panel abierto y a la vista en su pantalla. Si lo dejan abierto sin hacer nada, también suma: compáralo siempre con las llamadas apuntadas.</p>';
+    });
   }
 
   function vistaEquipo() {
