@@ -233,7 +233,7 @@
     var v = $("#vista");
     var opsRes = ['<button class="chip" data-res="" aria-pressed="' + (!f.resultado) + '">Todas</button>'].concat(st.op.resultados.map(function (r) { return '<button class="chip" data-res="' + esc(r) + '" aria-pressed="' + (f.resultado === r) + '">' + esc(r) + "</button>"; })).join("");
     v.innerHTML = "<h2>" + (admin() ? "Todas las llamadas" : "Mis llamadas") + '</h2><p class="intro">Busca un negocio o filtra por cómo fue la llamada.</p>' +
-      '<div class="filtros"><div class="fila"><input type="search" id="q" placeholder="Buscar negocio, teléfono o zona" value="' + esc(f.q) + '">' +
+      '<div class="filtros"><div class="fila"><input type="search" id="q" placeholder="Buscar negocio o teléfono" value="' + esc(f.q) + '">' +
       (admin() ? '<select id="fu"><option value="">Todo el equipo</option></select>' : "") + '</div><div class="chips" id="chips-res">' + opsRes + "</div></div><div id=\"res\"></div>";
     if (admin()) {
       var sel = $("#fu");
@@ -366,8 +366,7 @@
     var esCita = l.resultado === "Cita agendada";
     var html = '<form class="form" id="f-llamada" novalidate>' +
       '<label>Negocio<input name="negocio" required maxlength="120" value="' + esc(l.negocio) + '" placeholder="Ej. Talleres López" autocomplete="off"></label>' +
-      '<div class="dos"><label>Teléfono<input name="telefono" type="tel" inputmode="tel" required maxlength="40" value="' + esc(l.telefono) + '" placeholder="600 000 000" autocomplete="off"></label>' +
-      '<label>Zona<input name="zona" maxlength="60" value="' + esc(l.zona) + '" placeholder="Ej. Torremolinos" autocomplete="off"></label></div>' +
+      '<label>Teléfono<input name="telefono" type="tel" inputmode="tel" required maxlength="40" value="' + esc(l.telefono) + '" placeholder="600 000 000" autocomplete="off"></label>' +
       '<div class="grupo"><span>Sector</span><div class="sectores">' + st.op.sectores.map(function (s) { return '<button type="button" class="chip" data-sector="' + esc(s) + '" aria-pressed="' + (l.sector === s) + '">' + esc(s) + "</button>"; }).join("") + "</div></div>" +
       '<div class="grupo"><span>¿Cómo ha ido la llamada?</span><div class="opciones">' + st.op.resultados.map(function (r) { return '<button type="button" class="op op--' + CLASE[r] + '" data-resultado="' + esc(r) + '" aria-pressed="' + (l.resultado === r) + '"><i></i>' + esc(r) + "</button>"; }).join("") + "</div></div>" +
       '<div class="bloque" id="b-volver" hidden><label>¿Cuándo vuelves a llamar?<input type="date" name="volver" value="' + esc(l.volver || masDias(1)) + '"></label><div class="rapidos">' +
@@ -412,7 +411,7 @@
       e.preventDefault();
       var err = $("#f-error"), av = $("#f-aviso"); err.hidden = true; av.hidden = true;
       var body = {
-        negocio: f.negocio.value, telefono: f.telefono.value, zona: f.zona.value, notas: f.notas.value,
+        negocio: f.negocio.value, telefono: f.telefono.value, zona: l.zona || "", notas: f.notas.value,
         sector: datos.sector, resultado: datos.resultado, volver: f.volver.value,
         persona: f.persona.value, cita_fecha: f.cita_fecha.value, cita_hora: f.cita_hora.value
       };
