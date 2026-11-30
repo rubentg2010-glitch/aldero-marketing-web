@@ -165,3 +165,7 @@ td b { font-weight: 700; }
   .kpis { grid-template-columns: repeat(2, 1fr); }
   .form .dos { grid-template-columns: 1fr; }
 }
+
+.check { display: flex; gap: 10px; align-items: center; font-size: 14.5px; color: var(--muted); cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--blue); flex: none; }
+.item--usado { opacity: .6; }

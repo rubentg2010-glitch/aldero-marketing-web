@@ -34,6 +34,7 @@ export async function equipo(request, env, url) {
     if (mm && m === "DELETE") return borrar(env, yo, +mm[1]);
     if (path === "/resumen" && m === "GET") return resumen(env, yo);
     if (path === "/latido" && m === "POST") return latido(env, yo);
+    if (path === "/buscar" && m === "POST") return buscar(request, env, yo);
 
     if (yo.rol !== "admin") return json({ error: "Solo para el administrador" }, 403);
     if (path === "/actividad" && m === "GET") return actividad(env);
@@ -176,6 +177,83 @@ async function resumen(env, yo) {
 }
 
 // ---------- Tiempo con el panel abierto ----------
+// ---------- Buscador de negocios (Google Places API) ----------
+// Busca "tipo de negocio + ciudad" en Google Maps y devuelve los que están
+// abiertos, marcando si tienen web, solo redes o nada, y si ya están en el
+// panel. Necesita el secreto GOOGLE_PLACES_KEY. Cada página de resultados es
+// una petición a Google (de pago pasado el uso gratis), así que hay límite
+// diario por persona.
+const BUSQUEDAS_DIA = { setter: 25, admin: 150 };
+const SOLO_REDES = /(^|\.)(facebook\.com|fb\.com|instagram\.com|linktr\.ee|wa\.me|whatsapp\.com|tiktok\.com|twitter\.com|x\.com|business\.site|negocio\.site|google\.com|goo\.gl|g\.page)$/i;
+
+async function buscar(request, env, yo) {
+  const clave = env.GOOGLE_PLACES_KEY;
+  if (!clave) return json({ error: "El buscador aún no está activado. Falta la clave de Google Maps." }, 503);
+  const b = await cuerpo(request);
+  const que = texto(b.que, 80), donde = texto(b.donde, 80);
+  const pagina = typeof b.pagina === "string" ? b.pagina.slice(0, 2000) : "";
+  if (!que || que.length < 2) return json({ error: "Escribe qué tipo de negocio buscas." }, 400);
+  if (!donde || donde.length < 2) return json({ error: "Escribe la ciudad o el barrio." }, 400);
+
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS eq_busquedas (id INTEGER PRIMARY KEY, usuario INTEGER NOT NULL, ts INTEGER NOT NULL)").run();
+  const desde = Date.now() - 24 * 3600e3;
+  const hechas = await env.DB.prepare("SELECT COUNT(*) n FROM eq_busquedas WHERE usuario = ? AND ts > ?").bind(yo.id, desde).first();
+  const limite = BUSQUEDAS_DIA[yo.rol] || BUSQUEDAS_DIA.setter;
+  if (hechas && hechas.n >= limite) return json({ error: `Has llegado al límite de ${limite} búsquedas en 24 horas. Mañana puedes seguir.` }, 429);
+
+  const cuerpoG = { textQuery: `${que} en ${donde}`, languageCode: "es", regionCode: "ES", pageSize: 20 };
+  if (pagina) cuerpoG.pageToken = pagina;
+  let r;
+  try { r = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": clave,
+      "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.businessStatus,places.googleMapsUri,places.rating,places.userRatingCount,nextPageToken",
+    },
+    body: JSON.stringify(cuerpoG),
+  }); } catch (e) {
+    console.error("places fetch", e);
+    return json({ error: "Google no responde ahora mismo. Prueba en un momento." }, 502);
+  }
+  await env.DB.prepare("INSERT INTO eq_busquedas (usuario, ts) VALUES (?, ?)").bind(yo.id, Date.now()).run();
+  if (!r.ok) {
+    const t = await r.text();
+    console.error("places", r.status, t.slice(0, 500));
+    return json({ error: r.status === 403 || r.status === 400 ? "Google ha rechazado la búsqueda. Revisa que la clave y la API (Places API New) estén activadas." : "Google no responde ahora mismo. Prueba en un momento." }, 502);
+  }
+  const d = await r.json();
+  const lugares = (d.places || []).filter((p) => !p.businessStatus || p.businessStatus === "OPERATIONAL");
+
+  const tels = lugares.map((p) => normTel(p.nationalPhoneNumber || p.internationalPhoneNumber)).filter((t) => t.length >= 9);
+  const ya = new Map();
+  if (tels.length) {
+    const q = `SELECT l.tel_norm, l.usuario, l.resultado, u.nombre FROM eq_llamadas l JOIN eq_usuarios u ON u.id = l.usuario WHERE l.tel_norm IN (${tels.map(() => "?").join(",")}) ORDER BY l.actualizado DESC`;
+    for (const f of (await env.DB.prepare(q).bind(...tels).all()).results || []) if (!ya.has(f.tel_norm)) ya.set(f.tel_norm, f);
+  }
+
+  const negocios = lugares.map((p) => {
+    const web = p.websiteUri || "";
+    let host = "";
+    try { host = web ? new URL(web).hostname.replace(/^www\./, "") : ""; } catch {}
+    const tipo = !web ? "sin" : SOLO_REDES.test(host) ? "redes" : "web";
+    const tn = normTel(p.nationalPhoneNumber || p.internationalPhoneNumber);
+    const prev = ya.get(tn);
+    return {
+      id: p.id,
+      nombre: p.displayName?.text || "",
+      direccion: p.formattedAddress || "",
+      telefono: p.nationalPhoneNumber || p.internationalPhoneNumber || "",
+      web, host, tipo,
+      maps: p.googleMapsUri || "",
+      valoracion: p.rating || null,
+      opiniones: p.userRatingCount || 0,
+      enPanel: prev ? { mia: prev.usuario === yo.id, setter: yo.rol === "admin" || prev.usuario === yo.id ? prev.nombre : null, resultado: yo.rol === "admin" || prev.usuario === yo.id ? prev.resultado : null } : null,
+    };
+  });
+  return json({ negocios, siguiente: d.nextPageToken || null, quedan: Math.max(0, limite - (hechas?.n || 0) - 1) });
+}
+
 // La página manda un latido cada minuto mientras está abierta y a la vista.
 // Cada latido suma un minuto al día de esa persona (como mucho uno por minuto).
 async function latido(env, yo) {

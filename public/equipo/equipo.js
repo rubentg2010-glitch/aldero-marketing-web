@@ -13,6 +13,7 @@
     llamadas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>',
     citas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
     equipo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2a5 5 0 0 1 5.5 5.8"/></svg>',
+    buscar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
     resumen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>'
   };
 
@@ -109,7 +110,7 @@
   }
 
   function vistas() {
-    var v = { hoy: "Para hoy", nueva: "Nueva", llamadas: "Llamadas", citas: "Citas" };
+    var v = { hoy: "Para hoy", buscar: "Buscar", nueva: "Nueva", llamadas: "Llamadas", citas: "Citas" };
     if (admin()) { v.equipo = "Equipo"; v.resumen = "Resumen"; }
     return v;
   }
@@ -159,7 +160,7 @@
     st.vista = v;
     if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
     pintarTabs();
-    var fn = { hoy: vistaHoy, llamadas: vistaLlamadas, citas: vistaCitas, equipo: vistaEquipo, resumen: vistaResumen }[v];
+    var fn = { hoy: vistaHoy, buscar: vistaBuscar, llamadas: vistaLlamadas, citas: vistaCitas, equipo: vistaEquipo, resumen: vistaResumen }[v];
     if (fn) fn();
     window.scrollTo(0, 0);
   }
@@ -359,10 +360,93 @@
     var b = $("#cp-msg"); if (b) b.onclick = function () { copiar(msg); };
   }
 
+  // ---------- Buscador de negocios ----------
+  var BUSCA_SECTOR = { "Taller": "taller mecánico", "Reformas / fontanería": "reformas", "Clínica": "clínica dental", "Restaurante / bar": "restaurante", "Peluquería / belleza": "peluquería" };
+  var bus = { que: "", donde: "", sector: "", todos: false, negocios: [], siguiente: null, quedan: null, cargando: false };
+  try { var g = JSON.parse(localStorage.getItem("aldero-busqueda") || "null"); if (g) { bus.que = g.que || ""; bus.donde = g.donde || ""; bus.sector = g.sector || ""; } } catch (e) {}
+
+  function vistaBuscar() {
+    var v = $("#vista");
+    v.innerHTML = '<h2>Buscar negocios</h2><p class="intro">Elige el tipo de negocio y la ciudad. Te salen los que están abiertos y <b>no tienen web</b> o solo tienen redes sociales.</p>' +
+      '<form class="form" id="f-buscar" novalidate>' +
+      '<div class="grupo"><span>Tipo de negocio</span><div class="sectores">' + Object.keys(BUSCA_SECTOR).map(function (s) { return '<button type="button" class="chip" data-bsector="' + esc(s) + '" aria-pressed="' + (bus.sector === s) + '">' + esc(s) + "</button>"; }).join("") + "</div></div>" +
+      '<div class="dos"><label>O escribe otro<input name="que" maxlength="80" value="' + esc(bus.que) + '" placeholder="Ej. fisioterapeuta" autocomplete="off"></label>' +
+      '<label>Ciudad o barrio<input name="donde" maxlength="80" value="' + esc(bus.donde) + '" placeholder="Ej. Getafe" autocomplete="off"></label></div>' +
+      '<label class="check"><input type="checkbox" name="todos"' + (bus.todos ? " checked" : "") + '> Ver también los que ya tienen web (para buscar webs viejas)</label>' +
+      '<p class="error" id="b-error" role="alert" hidden></p>' +
+      '<button class="btn btn--azul btn--xl" type="submit">Buscar</button></form><div id="b-res"></div>';
+    var f = $("#f-buscar");
+    f.onclick = function (e) {
+      var c = e.target.closest("[data-bsector]"); if (!c) return;
+      bus.sector = bus.sector === c.dataset.bsector ? "" : c.dataset.bsector;
+      f.querySelectorAll("[data-bsector]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.bsector === bus.sector)); });
+      if (bus.sector) f.que.value = BUSCA_SECTOR[bus.sector];
+    };
+    f.todos.onchange = function () { bus.todos = f.todos.checked; pintarResultados(); };
+    f.onsubmit = function (e) {
+      e.preventDefault();
+      bus.que = f.que.value.trim(); bus.donde = f.donde.value.trim();
+      if (bus.sector && bus.que !== BUSCA_SECTOR[bus.sector]) bus.sector = "";
+      var err = $("#b-error"); err.hidden = true;
+      if (bus.que.length < 2) { err.textContent = "Elige un tipo de negocio o escribe uno."; err.hidden = false; return; }
+      if (bus.donde.length < 2) { err.textContent = "Escribe la ciudad o el barrio."; err.hidden = false; f.donde.focus(); return; }
+      try { localStorage.setItem("aldero-busqueda", JSON.stringify({ que: bus.que, donde: bus.donde, sector: bus.sector })); } catch (x) {}
+      bus.negocios = []; bus.siguiente = null;
+      pedir(null);
+    };
+    pintarResultados();
+  }
+
+  function pedir(pagina) {
+    if (bus.cargando) return;
+    bus.cargando = true; pintarResultados();
+    api("/buscar", { method: "POST", body: { que: bus.que, donde: bus.donde, pagina: pagina || "" } }).then(function (r) {
+      bus.cargando = false;
+      if (!r._ok) { var err = $("#b-error"); if (err) { err.textContent = r.error || "No se ha podido buscar."; err.hidden = false; } pintarResultados(); return; }
+      bus.negocios = bus.negocios.concat(r.negocios || []);
+      bus.siguiente = r.siguiente; bus.quedan = r.quedan;
+      pintarResultados();
+    });
+  }
+
+  function pintarResultados() {
+    var cont = $("#b-res"); if (!cont) return;
+    if (!bus.negocios.length) { cont.innerHTML = bus.cargando ? '<p class="intro">Buscando…</p>' : ""; return; }
+    var lista = bus.negocios.filter(function (n) { return bus.todos || n.tipo !== "web"; });
+    var sin = bus.negocios.filter(function (n) { return n.tipo !== "web"; }).length;
+    var html = '<p class="intro" style="margin-top:18px"><b>' + sin + "</b> de " + bus.negocios.length + " negocios sin web o solo con redes." + (bus.quedan != null ? " Te quedan " + bus.quedan + " búsquedas hoy." : "") + "</p>";
+    html += lista.length ? '<div class="lista">' + lista.map(tarjetaNegocio).join("") + "</div>" : '<div class="vacio"><b>Todos tienen web</b>Prueba con otro barrio o pueblo cercano, o marca «Ver también los que ya tienen web» para buscar webs viejas.</div>';
+    if (bus.siguiente) html += '<button class="btn btn--xl" id="b-mas" style="width:100%;margin-top:14px"' + (bus.cargando ? " disabled" : "") + ">" + (bus.cargando ? "Cargando…" : "Cargar más negocios") + "</button>";
+    else if (bus.cargando) html += '<p class="intro">Buscando…</p>';
+    html += '<p class="intro" style="font-size:12px;margin-top:14px">Datos de Google Maps</p>';
+    cont.innerHTML = html;
+    var mas = $("#b-mas"); if (mas) mas.onclick = function () { pedir(bus.siguiente); };
+    cont.onclick = function (e) {
+      var a = e.target.closest("[data-apuntar]"); if (!a) return;
+      var n = bus.negocios.find(function (x) { return x.id === a.dataset.apuntar; }); if (!n) return;
+      abrirFormulario(null, { negocio: n.nombre, telefono: n.telefono, sector: bus.sector || "", notas: n.direccion });
+    };
+  }
+
+  function tarjetaNegocio(n) {
+    var etiqueta = n.tipo === "sin" ? '<span class="pill p-cita">Sin web</span>' : n.tipo === "redes" ? '<span class="pill p-volver">Solo ' + esc(n.host.split(".")[0]) + "</span>" : '<span class="pill p-nocontesta">Tiene web</span>';
+    var meta = [];
+    if (n.telefono) meta.push('<a href="' + tel(n.telefono) + '">' + esc(n.telefono) + "</a>"); else meta.push("<span>Sin teléfono en Maps</span>");
+    if (n.valoracion) meta.push("<span>★ " + String(n.valoracion).replace(".", ",") + " (" + n.opiniones + ")</span>");
+    var aviso = "";
+    if (n.enPanel) aviso = '<div class="meta"><span><b>Ya está en el panel</b>' + (n.enPanel.setter ? " · " + esc(n.enPanel.setter) + (n.enPanel.resultado ? " · " + esc(n.enPanel.resultado) : "") : " · lo tiene otra persona del equipo") + "</span></div>";
+    var acc = '<div class="item__acc">';
+    if (n.telefono && !n.enPanel) acc += '<a class="btn btn--sm btn--azul" href="' + tel(n.telefono) + '">Llamar</a><button class="btn btn--sm" data-apuntar="' + esc(n.id) + '">Apuntar llamada</button>';
+    if (n.maps) acc += '<a class="btn btn--sm" href="' + esc(n.maps) + '" target="_blank" rel="noopener">Ver en Maps</a>';
+    if (n.web) acc += '<a class="btn btn--sm" href="' + esc(n.web) + '" target="_blank" rel="noopener nofollow">Ver ' + (n.tipo === "redes" ? "perfil" : "web") + "</a>";
+    acc += "</div>";
+    return '<article class="item' + (n.enPanel ? " item--usado" : "") + '"><div class="item__cab"><h3>' + esc(n.nombre) + "</h3>" + etiqueta + '</div><div class="meta">' + meta.join("<span>·</span>") + '</div><div class="meta" style="font-size:13px"><span>' + esc(n.direccion) + "</span></div>" + aviso + acc + "</article>";
+  }
+
   // ---------- Formulario de llamada ----------
-  function abrirFormulario(l) {
+  function abrirFormulario(l, pre) {
     var nueva = !l;
-    l = l || { resultado: "", sector: "" };
+    l = l || Object.assign({ resultado: "", sector: "" }, pre || {});
     var esCita = l.resultado === "Cita agendada";
     var html = '<form class="form" id="f-llamada" novalidate>' +
       '<label>Negocio<input name="negocio" required maxlength="120" value="' + esc(l.negocio) + '" placeholder="Ej. Talleres López" autocomplete="off"></label>' +
