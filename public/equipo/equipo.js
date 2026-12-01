@@ -179,7 +179,7 @@
     if (l.resultado === "Volver a llamar" && l.volver) cuando = '<div class="meta"><span>Volver a llamar: <b>' + fecha(l.volver) + "</b>" + (vencida ? " (atrasada)" : "") + "</span></div>";
     if (l.resultado === "Cita agendada" && l.cita_fecha) cuando = '<div class="meta"><span>Cita con Adrián: <b>' + fecha(l.cita_fecha) + " · " + esc(l.cita_hora || "") + "</b></span></div>";
     var com = "";
-    if (l.comision != null && (admin() || l.mia)) com = '<div class="meta"><span>Venta de ' + euros(l.importe) + (admin() && !l.mia ? " · comisión " + esc(l.setter) : " · tu comisión") + ": <b>" + euros(l.comision) + "</b> " + (l.comision_pagada ? "✓ pagada" : "· pendiente") + "</span></div>";
+    if (l.comision != null && (admin() || l.mia)) com = '<div class="meta"><span>' + (l.importe != null ? "Venta de " + euros(l.importe) : "Cita realizada") + (admin() && !l.mia ? " · comisión " + esc(l.setter) : " · tu comisión") + ": <b>" + euros(l.comision) + "</b> " + (l.comision_pagada ? "✓ pagada" : "· pendiente") + "</span></div>";
     var acc = '<div class="item__acc">';
     if (modo !== "lectura") acc += '<a class="btn btn--sm btn--azul" href="' + tel(l.telefono) + '">Llamar</a>';
     acc += '<button class="btn btn--sm" data-editar="' + l.id + '">' + (modo === "hoy" ? "Apuntar resultado" : "Abrir") + "</button>";
@@ -286,7 +286,7 @@
     var v = $("#vista");
     if (!st.resumen) { cargando(); return; }
     var filas = st.resumen.filas;
-    v.innerHTML = '<h2>Resumen del equipo</h2><p class="intro">Llamadas, citas y comisiones de cada persona. Las comisiones son del ' + Math.round(st.op.comision * 100) + " % sobre las ventas que marques con importe.</p>" +
+    v.innerHTML = '<h2>Resumen del equipo</h2><p class="intro">Llamadas, citas y comisiones de cada persona. Las comisiones son ' + euros(st.op.porCita || 0) + " por cada cita realizada (Venta o No compra) más el " + Math.round(st.op.comision * 100) + " % de las ventas que marques con importe.</p>" +
       '<h2 style="font-size:22px;margin-top:6px">Hoy</h2><p class="intro">Tiempo que cada setter ha tenido el panel abierto, de qué hora a qué hora, y cuántas llamadas ha apuntado.</p><div id="act-hoy" class="lista lista--doble" style="margin-bottom:22px"><p class="intro">Cargando…</p></div>' +
       '<h2 style="font-size:22px">Últimos 7 días</h2><div id="act-semana" style="margin-bottom:26px"></div>' +
       '<h2 style="font-size:22px">Totales</h2><div class="tabla-wrap"><table><thead><tr><th>Persona</th><th>Hoy</th><th>7 días</th><th>Total</th><th>Citas</th><th>Ventas</th><th>Por volver a llamar</th><th>Comisión pendiente</th><th>Pagada</th></tr></thead><tbody>' +
@@ -463,8 +463,8 @@
       html += '<div class="admin-cita"><h3>Resultado de la cita (solo tú lo ves y lo cambias)</h3>' +
         '<div class="chips" id="estados">' + st.op.estadosCita.map(function (e) { return '<button type="button" class="chip" data-estado="' + esc(e) + '" aria-pressed="' + ((l.estado_cita || "Pendiente") === e) + '">' + esc(e) + "</button>"; }).join("") + "</div>" +
         '<div id="b-venta"' + (l.estado_cita === "Venta" ? "" : " hidden") + ' class="form"><label>Importe de la venta (€)<input name="importe" inputmode="decimal" value="' + esc(l.importe != null ? String(l.importe).replace(".", ",") : "") + '" placeholder="350"></label>' +
-        '<div class="rapidos"><button type="button" class="chip" data-imp="290">Web · 290 €</button><button type="button" class="chip" data-imp="350">Web + SEO · 350 €</button></div>' +
-        (l.setter && l.usuario !== st.yo.id ? '<label class="check"><input type="checkbox" name="comision_pagada"' + (l.comision_pagada ? " checked" : "") + "> Comisión de " + esc(l.setter) + ' pagada <span id="com-calc" style="color:var(--muted)"></span></label>' : "") + "</div></div>";
+        '<div class="rapidos"><button type="button" class="chip" data-imp="290">Web · 290 €</button><button type="button" class="chip" data-imp="350">Web + SEO · 350 €</button></div></div>' +
+        (l.setter && l.usuario !== st.yo.id ? '<label class="check" id="b-pagada"' + (l.estado_cita === "Venta" || l.estado_cita === "No compra" ? "" : " hidden") + '><input type="checkbox" name="comision_pagada"' + (l.comision_pagada ? " checked" : "") + "> Comisión de " + esc(l.setter) + ' pagada <span id="com-calc" style="color:var(--muted)"></span></label>' : "") + "</div>";
     }
     html += '<p class="error" id="f-error" role="alert" hidden></p><p class="aviso" id="f-aviso" hidden></p><div class="form__pie"><button class="btn btn--azul btn--xl" type="submit">' + (nueva ? "Guardar llamada" : "Guardar cambios") + "</button>" +
       (!nueva && admin() ? '<button class="btn btn--peligro" type="button" id="borrar">Borrar esta llamada</button>' : "") + "</div></form>";
@@ -474,12 +474,12 @@
     function refrescar() {
       $("#b-volver").hidden = datos.resultado !== "Volver a llamar";
       $("#b-cita").hidden = datos.resultado !== "Cita agendada";
-      var cc = $("#com-calc"); if (cc && f.importe) { var n = parseFloat(String(f.importe.value).replace(",", ".")); cc.textContent = n > 0 ? "(" + euros(n * st.op.comision) + ")" : ""; }
+      var cc = $("#com-calc"); if (cc) { var n = f.importe ? parseFloat(String(f.importe.value).replace(",", ".")) : 0; var real = datos.estado_cita === "Venta" || datos.estado_cita === "No compra"; cc.textContent = real ? "(" + euros((datos.estado_cita === "Venta" && n > 0 ? n * st.op.comision : 0) + (st.op.porCita || 0)) + ")" : ""; }
     }
     f.querySelectorAll("[data-sector]").forEach(function (b) { b.onclick = function () { datos.sector = datos.sector === b.dataset.sector ? "" : b.dataset.sector; f.querySelectorAll("[data-sector]").forEach(function (c) { c.setAttribute("aria-pressed", c.dataset.sector === datos.sector); }); }; });
     f.querySelectorAll("[data-resultado]").forEach(function (b) { b.onclick = function () { datos.resultado = b.dataset.resultado; f.querySelectorAll("[data-resultado]").forEach(function (c) { c.setAttribute("aria-pressed", c === b); }); refrescar(); if (datos.resultado === "Cita agendada") f.persona.focus(); }; });
     f.querySelectorAll("[data-dia]").forEach(function (b) { b.onclick = function () { f.volver.value = b.dataset.dia; }; });
-    f.querySelectorAll("[data-estado]").forEach(function (b) { b.onclick = function () { datos.estado_cita = b.dataset.estado; f.querySelectorAll("[data-estado]").forEach(function (c) { c.setAttribute("aria-pressed", c === b); }); $("#b-venta").hidden = datos.estado_cita !== "Venta"; }; });
+    f.querySelectorAll("[data-estado]").forEach(function (b) { b.onclick = function () { datos.estado_cita = b.dataset.estado; f.querySelectorAll("[data-estado]").forEach(function (c) { c.setAttribute("aria-pressed", c === b); }); $("#b-venta").hidden = datos.estado_cita !== "Venta"; var bp = $("#b-pagada"); if (bp) bp.hidden = !(datos.estado_cita === "Venta" || datos.estado_cita === "No compra"); refrescar(); }; });
     f.querySelectorAll("[data-imp]").forEach(function (b) { b.onclick = function () { f.importe.value = b.dataset.imp; refrescar(); }; });
     if (f.importe) f.importe.oninput = refrescar;
     refrescar();

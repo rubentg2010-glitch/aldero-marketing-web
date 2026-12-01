@@ -8,6 +8,8 @@ import { EmailMessage } from "cloudflare:email";
 const COOKIE = "aldero_eq";
 const SESION_DIAS = 30;
 const COMISION = 0.15;
+const POR_CITA = 8; // € por cita realizada (el cliente se presentó: Venta o No compra)
+const REALIZADA = "l.estado_cita IN ('Venta','No compra')";
 const ORIGEN = "https://aldero.es";
 const RESULTADOS = ["Cita agendada", "Volver a llamar", "No contesta", "No interesa", "Ya tiene quien se la haga"];
 const SECTORES = ["Taller", "Reformas / fontanería", "Clínica", "Restaurante / bar", "Peluquería / belleza", "Otro"];
@@ -26,7 +28,7 @@ export async function equipo(request, env, url) {
     const yo = await sesion(request, env);
     if (!yo) return json({ error: "Sesión caducada. Vuelve a entrar." }, 401);
 
-    if (path === "/yo" && m === "GET") return json({ yo: publico(yo), opciones: { resultados: RESULTADOS, sectores: SECTORES, estadosCita: ESTADOS_CITA, comision: COMISION } });
+    if (path === "/yo" && m === "GET") return json({ yo: publico(yo), opciones: { resultados: RESULTADOS, sectores: SECTORES, estadosCita: ESTADOS_CITA, comision: COMISION, porCita: POR_CITA } });
     if (path === "/llamadas" && m === "GET") return listar(env, yo, url);
     if (path === "/llamadas" && m === "POST") return crear(request, env, yo);
     const mm = path.match(/^\/llamadas\/(\d+)$/);
@@ -136,7 +138,7 @@ async function editar(request, env, yo, id) {
     if (b.importe !== undefined) { const n = Number(String(b.importe).replace(",", ".")); importe = b.importe === "" || b.importe === null ? null : (isFinite(n) && n >= 0 && n < 100000 ? Math.round(n * 100) / 100 : importe); }
     if (b.comision_pagada !== undefined) pagada = b.comision_pagada ? 1 : 0;
   }
-  if (estado !== "Venta") pagada = 0;
+  if (estado !== "Venta" && estado !== "No compra") pagada = 0;
   const citaTs = d.resultado !== "Cita agendada" ? null : (l.resultado === "Cita agendada" && l.cita_ts ? l.cita_ts : Date.now());
   await env.DB.prepare(`UPDATE eq_llamadas SET negocio=?, telefono=?, tel_norm=?, sector=?, zona=?, resultado=?, volver=?, persona=?, cita_fecha=?, cita_hora=?, notas=?, estado_cita=?, importe=?, comision_pagada=?, cita_ts=?, actualizado=? WHERE id=?`)
     .bind(d.negocio, d.telefono, d.tel_norm, d.sector, d.zona, d.resultado, d.volver, d.persona, d.cita_fecha, d.cita_hora, d.notas, estado, importe, pagada, citaTs, Date.now(), id).run();
@@ -168,10 +170,12 @@ async function resumen(env, yo) {
       SUM(CASE WHEN l.estado_cita = 'Venta' THEN 1 ELSE 0 END) AS ventas,
       SUM(CASE WHEN l.resultado = 'Volver a llamar' AND (l.volver IS NULL OR l.volver <= ?) THEN 1 ELSE 0 END) AS pendientes,
       SUM(CASE WHEN l.estado_cita = 'Venta' AND l.comision_pagada = 0 AND u.rol <> 'admin' THEN COALESCE(l.importe,0) ELSE 0 END) AS base_pendiente,
-      SUM(CASE WHEN l.estado_cita = 'Venta' AND l.comision_pagada = 1 AND u.rol <> 'admin' THEN COALESCE(l.importe,0) ELSE 0 END) AS base_pagada
+      SUM(CASE WHEN l.estado_cita = 'Venta' AND l.comision_pagada = 1 AND u.rol <> 'admin' THEN COALESCE(l.importe,0) ELSE 0 END) AS base_pagada,
+      SUM(CASE WHEN ${REALIZADA} AND l.comision_pagada = 0 AND u.rol <> 'admin' THEN 1 ELSE 0 END) AS realizadas_pendientes,
+      SUM(CASE WHEN ${REALIZADA} AND l.comision_pagada = 1 AND u.rol <> 'admin' THEN 1 ELSE 0 END) AS realizadas_pagadas
     FROM eq_usuarios u LEFT JOIN eq_llamadas l ON l.usuario = u.id ${filtro ? filtro.replace("l.usuario", "u.id") : ""}
     GROUP BY u.id ORDER BY (u.rol = 'admin') DESC, u.activo DESC, u.nombre`).bind(ini, ini - 6 * 864e5, inicioMes, hoy, ...args).all();
-  const filas = (r.results || []).map((x) => ({ ...x, comision_pendiente: red(x.base_pendiente * COMISION), comision_pagada: red(x.base_pagada * COMISION) }));
+  const filas = (r.results || []).map((x) => ({ ...x, comision_pendiente: red(x.base_pendiente * COMISION + (x.realizadas_pendientes || 0) * POR_CITA), comision_pagada: red(x.base_pagada * COMISION + (x.realizadas_pagadas || 0) * POR_CITA) }));
   const citasPend = yo.rol === "admin" ? (await env.DB.prepare("SELECT COUNT(*) n FROM eq_llamadas WHERE resultado = 'Cita agendada' AND COALESCE(estado_cita,'Pendiente') = 'Pendiente'").first()).n : null;
   return json({ filas, citasPendientes: citasPend, hoy });
 }
@@ -394,9 +398,11 @@ function salida(l, yo) {
     estado_cita: l.estado_cita, creado: l.creado, actualizado: l.actualizado, setter: l.setter, usuario: l.usuario,
     mia: l.usuario === yo.id,
   };
-  if (l.estado_cita === "Venta" && l.importe != null) {
-    o.importe = l.importe;
-    o.comision = red(l.importe * COMISION);
+  if (l.estado_cita === "Venta" || l.estado_cita === "No compra") {
+    const venta = l.estado_cita === "Venta" && l.importe != null;
+    if (venta) o.importe = l.importe;
+    o.porCita = POR_CITA;
+    o.comision = red((venta ? l.importe * COMISION : 0) + POR_CITA);
     o.comision_pagada = !!l.comision_pagada;
   }
   return o;
